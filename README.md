@@ -33,6 +33,7 @@ pytest -o pythonpath=.
 
 ## Features & Writing Controls
 
+- **Language Switcher**: Toggle between English and French via the language dropdown next to the dark-mode button. The choice is saved in `localStorage` and applied to all UI text (buttons, labels, dialogs, progress, and stats). Dates are localized (`en-US` / `fr-FR`).
 - **Hanzi Writer Integration**: Interactive stroke-by-stroke quiz with grading.
 - **Separate Controls**:
   - Toggle to **Hide Character Prompt** (and Pinyin).

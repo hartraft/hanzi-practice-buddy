@@ -8,3 +8,4 @@ android/.gradle/
 android/app/build/
 android/build/
 www/
+.animcjk_svg_cache/

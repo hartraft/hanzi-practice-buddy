@@ -12,12 +12,25 @@
 <script src="https://unpkg.com/pinyin-pro@3.29.5/dist/index.js"></script>
 <script src="https://unpkg.com/opencc-js@1.4.2/dist/umd/full.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js"></script>
+<script src="js/stroke-source.js"></script>
 
 <style>
 body { font-family: Arial, sans-serif; padding: 10px; text-align: center; background:#fff; color:#000; }
 body.dark { background:#000; color:#fff; }
 textarea { width:100%; height:100px; margin-bottom:5px; }
-#writer { width:300px; height:300px; margin:15px auto; border:1px solid #ccc; }
+#writerWrap { position:relative; width:300px; height:300px; margin:15px auto; }
+#writer { width:300px; height:300px; border:1px solid #ccc; }
+#strokeNumbersOverlay { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+.strokeNum {
+  position:absolute; transform:translate(-50%,-50%);
+  width:22px; height:22px; border-radius:50%;
+  background:rgba(255,255,255,0.88); color:#333;
+  border:1px solid #bbb; font-size:13px; font-weight:bold;
+  display:flex; align-items:center; justify-content:center;
+}
+body.dark .strokeNum { background:rgba(0,0,0,0.78); color:#fff; border-color:#666; }
+#strokeSource { font-size:12px; color:#777; margin-top:2px; min-height:14px; }
+body.dark #strokeSource { color:#999; }
 #char { font-size:56px; margin-top:10px; }
 #pinyin { font-size:18px; margin-bottom:5px; }
 #vocabInfo { font-size:14px; margin:8px auto; max-width: 400px; line-height: 1.4; color: #555; }
@@ -85,6 +98,8 @@ body.dark #currentListName { color: #aaa; }
   <label><input type="checkbox" id="hideOutlineToggle"> <span data-i18n="hideOutline">Hide Outline / Shadow</span></label>
   &nbsp;&nbsp;
   <label><input type="checkbox" id="noHintToggle"> <span data-i18n="noHint">No-Hint Mode</span></label>
+  &nbsp;&nbsp;
+  <label><input type="checkbox" id="strokeNumbersToggle"> <span data-i18n="strokeNumbers">Show Stroke Numbers</span></label>
 </div>
 
 <div>
@@ -97,7 +112,11 @@ body.dark #currentListName { color: #aaa; }
 <div id="char"></div>
 <div id="pinyin"></div>
 <div id="vocabInfo"></div>
-<div id="writer"></div>
+<div id="writerWrap">
+  <div id="writer"></div>
+  <div id="strokeNumbersOverlay" aria-hidden="true"></div>
+</div>
+<div id="strokeSource" aria-live="polite"></div>
 <div id="stats"></div>
 <div id="feedback" aria-live="polite" data-i18n-aria-label="correctAria" aria-label="Correct">✅</div>
 <div id="completionMessage" role="status" aria-live="polite" data-i18n="completion" hidden>🎉 Congratulations! You completed the deck/list!</div>
@@ -134,6 +153,9 @@ const I18N = {
     hidePrompt: 'Hide Character Prompt',
     hideOutline: 'Hide Outline / Shadow',
     noHint: 'No-Hint Mode',
+    strokeNumbers: 'Show Stroke Numbers',
+    sourceAnimcjk: 'Stroke data: AnimCJK (Taiwan ZhHant)',
+    sourceFallback: 'Stroke data: Hanzi Writer (fallback)',
     previous: 'Previous',
     next: 'Next',
     replay: 'Stroke Replay',
@@ -192,6 +214,9 @@ const I18N = {
     hidePrompt: "Masquer l'amorce du caractère",
     hideOutline: "Masquer le contour / l'ombre",
     noHint: 'Mode sans indice',
+    strokeNumbers: 'Afficher les numéros de traits',
+    sourceAnimcjk: 'Données de traits : AnimCJK (Taïwan, chinois traditionnel)',
+    sourceFallback: 'Données de traits : Hanzi Writer (solution de repli)',
     previous: 'Précédent',
     next: 'Suivant',
     replay: 'Rejouer les traits',
@@ -258,6 +283,8 @@ function applyLanguage(){
   } else if(uniqueChars[charIndex]){
     els.progressIndicator.textContent = t('progress', { i: charIndex + 1, n: uniqueChars.length });
     renderVocabInfo(uniqueChars[charIndex]);
+    const src = StrokeSource.resolveStrokeSource(uniqueChars[charIndex]).source;
+    els.strokeSource.textContent = t(src === 'animcjk' ? 'sourceAnimcjk' : 'sourceFallback');
   }
 }
 
@@ -280,9 +307,14 @@ let prefs = {
   hidePrompt: false,
   hideOutline: false,
   noHint: false,
+  showStrokeNumbers: false,
   dark: false,
   lang: 'en'
 };
+
+// charData of the character currently shown (set by the charDataLoader wrapper);
+// used to render the optional stroke-number overlay for both data sources.
+let activeCharData = null;
 
 // ===== CUSTOM LIST STORAGE =====
 const CUSTOM_LISTS_KEY = 'hanziPracticeBuddyCustomLists';
@@ -371,6 +403,9 @@ const els = {
   hidePromptToggle: document.getElementById('hidePromptToggle'),
   hideOutlineToggle: document.getElementById('hideOutlineToggle'),
   noHintToggle: document.getElementById('noHintToggle'),
+  strokeNumbersToggle: document.getElementById('strokeNumbersToggle'),
+  strokeNumbersOverlay: document.getElementById('strokeNumbersOverlay'),
+  strokeSource: document.getElementById('strokeSource'),
   feedback: document.getElementById('feedback'),
   completionMessage: document.getElementById('completionMessage'),
   langSelect: document.getElementById('langSelect')
@@ -419,6 +454,7 @@ function restoreProgress(){
       els.hidePromptToggle.checked = prefs.hidePrompt;
       els.hideOutlineToggle.checked = prefs.hideOutline;
       els.noHintToggle.checked = prefs.noHint;
+      els.strokeNumbersToggle.checked = !!prefs.showStrokeNumbers;
       if (prefs.dark) {
         document.body.classList.add('dark');
       }
@@ -617,13 +653,26 @@ function showChar(){
   els.progressIndicator.textContent = t('progress', { i: charIndex + 1, n: uniqueChars.length });
 
   els.writer.innerHTML='';
+  activeCharData = null;
   const options = {
     width: 300,
     height: 300,
     showOutline: !prefs.hideOutline,
     showCharacter: false,
-    leniency: prefs.noHint ? 0.6 : 0.8
+    leniency: prefs.noHint ? 0.6 : 0.8,
+    // AnimCJK ZhHant is the primary per-character source; Hanzi Writer CDN
+    // data is the per-character fallback (see js/stroke-source.js).
+    charDataLoader: (ch, onLoad, onError) => {
+      StrokeSource.charDataLoader(ch,
+        (data) => { activeCharData = data; onLoad(data); renderStrokeNumbers(); },
+        onError);
+    },
+    onLoadCharDataError: () => { els.strokeSource.textContent = t('sourceFallback'); }
   };
+
+  const resolved = StrokeSource.resolveStrokeSource(char);
+  els.strokeSource.textContent = t(resolved.source === 'animcjk' ? 'sourceAnimcjk' : 'sourceFallback');
+  window.__strokeSource = resolved.source;
 
   writer = HanziWriter.create('writer', char, options);
   isTransitioning = false;
@@ -633,9 +682,26 @@ function showChar(){
     onComplete: handleCorrect,
     showHintAfterMisses: prefs.noHint ? 9999 : 3
   });
+  renderStrokeNumbers();
   updateStatsText();
   saveProgress();
   updateURL();
+}
+
+function renderStrokeNumbers(){
+  const overlay = els.strokeNumbersOverlay;
+  if(!overlay) return;
+  overlay.innerHTML = '';
+  if(!prefs.showStrokeNumbers || !activeCharData) return;
+  const labels = StrokeSource.strokeNumberLabels(activeCharData.medians, 300, 300, 20);
+  labels.forEach(l => {
+    const s = document.createElement('span');
+    s.className = 'strokeNum';
+    s.style.left = l.x + 'px';
+    s.style.top = l.y + 'px';
+    s.textContent = l.n;
+    overlay.appendChild(s);
+  });
 }
 
 function renderVocabInfo(char){
@@ -696,6 +762,9 @@ function finishList(){
   els.char.textContent=''; els.pinyin.textContent=''; els.vocabInfo.textContent='';
   els.progressIndicator.textContent = t('completed', { n: uniqueChars.length });
   els.writer.innerHTML='';
+  els.strokeNumbersOverlay.innerHTML='';
+  els.strokeSource.textContent='';
+  activeCharData = null;
   writer = null;
   saveProgress();
 }
@@ -758,7 +827,7 @@ function newCustomList(){
   words = []; uniqueChars = []; charInfoMap = {}; charIndex = 0;
   els.char.textContent=''; els.pinyin.textContent=''; els.vocabInfo.textContent='';
   els.progressIndicator.textContent = '';
-  els.writer.innerHTML=''; writer = null;
+  els.writer.innerHTML=''; els.strokeNumbersOverlay.innerHTML=''; els.strokeSource.textContent=''; activeCharData = null; writer = null;
   updateStatsText();
   saveProgress();
   updateURL();
@@ -780,7 +849,7 @@ function deleteCurrentList(){
   words = []; uniqueChars = []; charInfoMap = {}; charIndex = 0;
   els.char.textContent=''; els.pinyin.textContent=''; els.vocabInfo.textContent='';
   els.progressIndicator.textContent = '';
-  els.writer.innerHTML=''; writer = null;
+  els.writer.innerHTML=''; els.strokeNumbersOverlay.innerHTML=''; els.strokeSource.textContent=''; activeCharData = null; writer = null;
   updateStatsText();
   saveProgress();
   updateURL();
@@ -905,15 +974,24 @@ els.noHintToggle.onchange = (e) => {
   showChar();
 };
 
+els.strokeNumbersToggle.onchange = (e) => {
+  prefs.showStrokeNumbers = e.target.checked;
+  saveProgress();
+  renderStrokeNumbers();
+};
+
 document.getElementById('exportBtn').onclick = exportWords;
 document.getElementById('importBtn').onclick = importWords;
 document.getElementById('pdfBtn').onclick = generatePDF;
 document.getElementById('gamesBtn').onclick = () => alert(t('gamesSoon'));
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+  // Load the bundled AnimCJK ZhHant data before restoring state so the
+  // primary source wins over the per-character Hanzi Writer fallback.
+  await StrokeSource.loadAnimcjkData();
   restoreProgress();
   const p = new URLSearchParams(location.search);
   if(!p.has('deck') && !p.has('words') && uniqueChars.length === 0 && !deckRestored){

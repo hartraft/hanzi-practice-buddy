@@ -24,6 +24,12 @@ jobs:
         run: |
           source venv/bin/activate
           pytest -o pythonpath=.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Run stroke-source JS tests
+        run: node tests/test_stroke_source.js
 
   build-apk:
     needs: test

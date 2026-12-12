@@ -4,7 +4,7 @@
   "description": "Hanzi Practice Buddy PWA & Android app",
   "main": "index.html",
   "scripts": {
-    "build:web": "mkdir -p www/data && cp index.html manifest.json sw.js icon-192.png icon-512.png www/ && cp data/vocabulary_novice.json www/data/",
+    "build:web": "mkdir -p www/data www/js && cp index.html manifest.json sw.js icon-192.png icon-512.png www/ && cp js/stroke-source.js www/js/ && cp data/vocabulary_novice.json data/animcjk_zhhant.json www/data/",
     "build": "npm run build:web && npx cap sync"
   },
   "dependencies": {
